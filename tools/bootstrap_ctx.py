@@ -6,7 +6,10 @@ import os
 import re
 from pathlib import Path
 
-from tools.indexer import ROOT_DIR, fetch_github_sources, load_runtime_config
+try:
+    from tools.indexer import ROOT_DIR, fetch_github_sources, load_runtime_config
+except ImportError:
+    from indexer import ROOT_DIR, fetch_github_sources, load_runtime_config  # type: ignore
 
 SIDECAR_FILE = ROOT_DIR / "tools" / "ctx_map.json"
 CTX_PATTERN = re.compile(r"#CTX:\[ID:([A-Z]{2}_\d{3,4})\]\[ENV:([A-Z0-9_]+)\]\[D:([^\]]*)\]")
@@ -36,8 +39,6 @@ def classify_file(rel_path: str, suffix: str) -> tuple[str, str]:
     if "/gameplay/" in low or "character" in low or "actor" in low or suffix == ".cs":
         return "CM", "CLIENT_LOGIC"
     return "CR", "CORE"
-
-
 def extract_python_ast_refs(lines: list[str]) -> list[str]:
     refs: list[str] = []
     try:
@@ -53,6 +54,8 @@ def extract_python_ast_refs(lines: list[str]) -> list[str]:
             for alias in node.names:
                 refs.append(f"{alias.name}.py".lower())
     return refs
+
+
 def extract_raw_refs(lines: list[str], suffix: str) -> list[str]:
     if suffix == ".py":
         return extract_python_ast_refs(lines)
@@ -90,8 +93,6 @@ def save_sidecar_map(records: list[dict], sidecar_path: Path = SIDECAR_FILE) -> 
     sidecar_data = {r["rel"]: {"id": r["id"], "env": r["env"], "deps": r.get("deps", [])} for r in sorted(records, key=lambda x: x["rel"])}
     sidecar_path.parent.mkdir(parents=True, exist_ok=True)
     sidecar_path.write_text(json.dumps(sidecar_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
 def collect_local_sources(root_dir: Path, cfg: dict | None = None) -> list[dict]:
     active_cfg = cfg if cfg is not None else load_runtime_config()
     found: list[dict] = []
@@ -107,6 +108,8 @@ def collect_local_sources(root_dir: Path, cfg: dict | None = None) -> list[dict]
                     text = fpath.read_text(encoding="utf-8", errors="ignore")
                     found.append({"rel": fpath.relative_to(root_dir).as_posix(), "name": fname, "stem": fpath.stem, "suffix": fpath.suffix, "lines": text.splitlines(), "local_path": fpath})
     return found
+
+
 def build_migration_plan(sources: list[dict], sidecar_map: dict[str, dict] | None = None) -> list[dict]:
     existing_sc = sidecar_map if sidecar_map is not None else load_sidecar_map()
     used_nums: dict[str, set[int]] = {}
