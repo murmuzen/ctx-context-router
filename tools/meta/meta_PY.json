@@ -1,0 +1,33 @@
+{
+  "PY_001": {
+    "path": "tools/indexer.py",
+    "env": "PYTHON_TOOLS",
+    "hash": "1a672f11092f6d12",
+    "deps": [],
+    "used_by": [
+      "PY_005",
+      "PY_003"
+    ]
+  },
+  "PY_003": {
+    "path": "tools/bootstrap_ctx.py",
+    "env": "PYTHON_TOOLS",
+    "hash": "db935879b2e7071f",
+    "deps": [
+      "PY_001"
+    ],
+    "used_by": [
+      "PY_005"
+    ]
+  },
+  "PY_005": {
+    "path": "tests/test_ctx_system.py",
+    "env": "PYTHON_TOOLS",
+    "hash": "760297246cbc0e22",
+    "deps": [
+      "PY_001",
+      "PY_003"
+    ],
+    "used_by": []
+  }
+}

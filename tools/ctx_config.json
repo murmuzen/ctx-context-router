@@ -1,0 +1,21 @@
+{
+  "scan_dirs": ["."],
+  "allowed_exts": [".h", ".cpp", ".cs", ".java", ".py", ".proto", ".rs", ".ts", ".js", ".go"],
+  "ignore_dirs": ["__pycache__", ".git", ".venv", "venv", "node_modules", "target", "build", "Binaries", "Intermediate"],
+  "ignore_files": ["agent_router.py"],
+  "allowed_deps": {
+    "PR": [],
+    "CR": ["CR", "PR"],
+    "CM": ["CR", "PR", "CM"],
+    "NT": ["CR", "PR", "NT"],
+    "UI": ["CR", "CM", "NT", "UI"],
+    "JV": ["PR", "JV"],
+    "EC": ["PR", "EC"],
+    "LC": ["PR", "LC"],
+    "AI": ["PR", "AI"],
+    "PY": ["PR", "PY"],
+    "RS": ["PR", "RS"]
+  },
+  "github_token_env": "GITHUB_TOKEN",
+  "dns_overrides": {}
+}
