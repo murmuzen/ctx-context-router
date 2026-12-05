@@ -112,6 +112,12 @@ Point your IDE client (Cline, Continue, Open WebUI) to `http://127.0.0` with mod
 python -m unittest discover -s tests -v
 ```
 
+---
+
+## Support the Project
+
+This project was built and battle-tested on a single **RTX 3080 (10 GB VRAM)** — right at the ceiling of local hardware limits. If `ctx-context-router` saved you tokens, time, or API costs, please drop a **Star ⭐** on this repository! Your stars help the project grow and bring us closer to upgrading to an **RTX 3090 (24 GB VRAM)** to benchmark larger 32B+ local models.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.

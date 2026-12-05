@@ -77,7 +77,7 @@ python tools/indexer.py --stats
 Проверка любого публичного или приватного репозитория на GitHub потоком в памяти:
 ```bash
 # Для приватных репозиториев задайте токен доступа:
-export GITHUB_TOKEN="ваш_токен"   # В PowerShell: \$env:GITHUB_TOKEN = "ваш_токен"
+export GITHUB_TOKEN="ваш_токен"   # В PowerShell: $env:GITHUB_TOKEN = "ваш_токен"
 
 python tools/indexer.py --github owner/repo --branch main --stats
 ```
@@ -111,6 +111,12 @@ python agent_router.py
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Поддержать проект
+
+Этот инструмент создан и обкатан в бою на одной видеокарте **RTX 3080 (10 ГБ VRAM)** — буквально на потолке возможностей железа. Если `ctx-context-router` сэкономил вам токены, время или нервы, поставьте репозиторию **звёздочку ⭐**! Ваши звёзды помогают проекту развиваться и приближают апгрейд на **RTX 3090 (24 ГБ VRAM)** для тестов более тяжёлых локальных моделей (32B+).
 
 ## Лицензия
 
