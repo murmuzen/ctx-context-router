@@ -13,6 +13,7 @@ OLLAMA_URL = "http://127.0.0.1:11434"
 PROJECT_ROOT = Path(__file__).resolve().parent
 TOOLS_DIR = PROJECT_ROOT / "tools"
 META_DIR = TOOLS_DIR / "meta"
+AGENTS_CONFIG_FILE = TOOLS_DIR / "agents_config.json"
 MAX_READ_CHARS_PER_FILE = 10000
 
 if str(TOOLS_DIR) not in sys.path:
@@ -23,7 +24,10 @@ from indexer import run_indexer  # noqa: E402
 LAST_ACTIVE_MODEL: str | None = None
 VRAM_LOCK = threading.Lock()
 
-CTX_TAG_MAP = {
+DEFAULT_ORCHESTRATOR = "project-instructor"
+DEFAULT_AGENT = "cpp-core-expert"
+
+DEFAULT_CTX_TAG_MAP = {
     "CR": "cpp-core-expert",
     "CM": "cpp-core-expert",
     "NT": "cpp-core-expert",
@@ -37,7 +41,7 @@ CTX_TAG_MAP = {
     "RS": "rust-expert",
 }
 
-EXPERT_RULES = [
+DEFAULT_EXPERT_RULES = [
     ("cpp-core-expert", r"\b(unreal|ue5|uproperty|ufunction|actor|component|fsocket|enhancedinput|c\+\+)\b"),
     ("ui-expert", r"\b(umg|common\s*ui|widget|hud|ui|frontend|layout|button)\b"),
     ("java-expert", r"\b(java|netty|postgresql|redis|maven|gradle|server|backend|microservice)\b"),
@@ -49,6 +53,38 @@ EXPERT_RULES = [
 ID_REGEX = re.compile(r"\[ID:\s*([A-Z]{2})_(\d{3,4})\]", re.IGNORECASE)
 HUMAN_REF_REGEX = re.compile(r"(?:^|\s)(?:@|/(?:plan|review|code)\s+)([A-Za-z0-9_.-]+)", re.IGNORECASE)
 TAG_STRIP_REGEX = re.compile(r"(?:#(?:CLEAN|READ|REVIEW|PLAN)|/(?:plan|review|code|clear))\b", re.IGNORECASE)
+def load_agents_runtime() -> tuple[str, str, dict[str, str], list[tuple[str, str]], dict[str, str]]:
+    if not AGENTS_CONFIG_FILE.exists():
+        return DEFAULT_ORCHESTRATOR, DEFAULT_AGENT, dict(DEFAULT_CTX_TAG_MAP), list(DEFAULT_EXPERT_RULES), {}
+    try:
+        raw = json.loads(AGENTS_CONFIG_FILE.read_text(encoding="utf-8"))
+        orchestrator = str(raw.get("orchestrator", DEFAULT_ORCHESTRATOR))
+        default_agent = str(raw.get("default_agent", DEFAULT_AGENT))
+        tag_map: dict[str, str] = {}
+        rules: list[tuple[str, str]] = []
+        checklists: dict[str, str] = {}
+
+        for agent_name, spec in raw.get("agents", {}).items():
+            if not isinstance(spec, dict):
+                continue
+            for layer in spec.get("layers", []):
+                tag_map[str(layer).upper()] = agent_name
+            kw = str(spec.get("keywords", "")).strip()
+            if kw:
+                rules.append((agent_name, kw))
+            chk = str(spec.get("review_checklist", "")).strip()
+            if chk:
+                checklists[agent_name] = chk
+
+        return orchestrator, default_agent, tag_map, rules, checklists
+    except Exception as exc:
+        print(f"[WARNING] Failed to load {AGENTS_CONFIG_FILE.name}: {exc}")
+        return DEFAULT_ORCHESTRATOR, DEFAULT_AGENT, dict(DEFAULT_CTX_TAG_MAP), list(DEFAULT_EXPERT_RULES), {}
+
+
+ORCHESTRATOR_MODEL, FALLBACK_AGENT, CTX_TAG_MAP, EXPERT_RULES, EXPERT_REVIEW_CHECKLISTS = load_agents_runtime()
+
+
 def load_all_shards() -> dict[str, dict]:
     merged: dict[str, dict] = {}
     if not META_DIR.exists():
@@ -87,8 +123,6 @@ def resolve_human_references(text: str) -> str:
         unique_tags = " ".join(dict.fromkeys(extra_tags))
         return f"{unique_tags} {text}"
     return text
-
-
 def load_shard_entry(module_id: str) -> dict | None:
     prefix = module_id.split("_")[0].upper()
     shard_file = META_DIR / f"meta_{prefix}.json"
@@ -123,6 +157,8 @@ def read_module_source(rel_path: str) -> str:
         return "\n".join(chunks)
     except Exception as exc:
         return f"// [Error reading {rel_path}: {exc}]"
+
+
 def build_project_toc() -> str:
     all_modules = load_all_shards()
     if not all_modules:
@@ -178,45 +214,9 @@ def build_shard_context(prompt_text: str, include_source: bool = False) -> str:
         lines.append("[/ATTACHED_SHARD_SOURCES]")
 
     return "\n".join(lines)
-EXPERT_REVIEW_CHECKLISTS = {
-    "cpp-core-expert": (
-        "STRICT C++ AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Thread safety: calling delegates or accessing UI/main-thread objects from background threads without proper marshaling.\n"
-        "2. Memory & sockets: raw pointer ownership, socket/buffer leaks, out-of-bounds reads, passing heavy containers by value instead of const&.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-    "ui-expert": (
-        "STRICT UI AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Null dereferences: accessing bound widgets, controllers, or subsystems without validity checks.\n"
-        "2. Event leaks: subscribing to delegates/events on mount without unsubscribing on destroy.\n"
-        "3. Layer violations: network serialization or domain business logic inside UI components.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-    "java-expert": (
-        "STRICT JAVA BACKEND AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Schema mismatch with attached .proto contracts, potential NullPointerException or IndexOutOfBoundsException on malformed packets.\n"
-        "2. ByteBuf/resource leaks on exceptions, blocking event loops with heavy synchronous I/O.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-    "py-expert": (
-        "STRICT PYTHON AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Unhandled I/O exceptions, path traversal outside PROJECT_ROOT, encoding errors, or faulty regex patterns.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-    "rust-expert": (
-        "STRICT RUST AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Calling unwrap()/expect() on untrusted network or user inputs, blocking async Tokio executor threads.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-    "devops-expert": (
-        "STRICT PROTO/DEVOPS AUDIT MODE (text report only, DO NOT output <write_to_file>):\n"
-        "1. Breaking backward compatibility on Protobuf field numbers or violating [PR] layer isolation.\n"
-        "If no concrete bugs exist in the provided code, reply with a single word: CLEAN."
-    ),
-}
 def detect_pipeline(prompt_text: str, is_plan: bool = False) -> list[str]:
     if is_plan:
-        return ["project-instructor"]
+        return [ORCHESTRATOR_MODEL]
 
     ctx_matches = ID_REGEX.findall(prompt_text)
     if ctx_matches:
@@ -240,7 +240,7 @@ def detect_pipeline(prompt_text: str, is_plan: bool = False) -> list[str]:
     for _, model_name in matches:
         if model_name not in pipeline:
             pipeline.append(model_name)
-    return pipeline if pipeline else ["cpp-core-expert"]
+    return pipeline if pipeline else [FALLBACK_AGENT]
 
 
 def extract_last_user_text(messages: list[dict]) -> str:
@@ -266,8 +266,6 @@ def run_architecture_validator() -> str:
         return f"\n[ERROR] **Architecture Violation Detected (#CTX):**\n```text\n{output}\n```\n"
     except Exception as exc:
         return f"\n[WARN] Validator error: {exc}\n"
-
-
 def safe_write_project_file(rel_path: str, content: str) -> str:
     clean_rel = rel_path.strip().lstrip("/\\")
     root_str = str(PROJECT_ROOT).lower().replace("\\", "/")
