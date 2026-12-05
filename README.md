@@ -1,95 +1,94 @@
 # CTX-Context-Router
 
-[🇬🇧 English Version (README.md)](README.md)
+[🇷🇺 Русская версия (README_RU.md)](README_RU.md)
 
-**Детерминированное управление контекстом и архитектурный контроль для ИИ-агентов без внешних зависимостей.**
+**Zero-Dependency Deterministic Context Engineering & Architecture Guardrails for AI Coding Agents.**
 
-`CTX-Context-Router` решает проблемы раздувания контекста, нехватки видеопамяти (VRAM) и деградации архитектуры при работе с локальными и облачными LLM на мульти-языковых проектах. Вместо тяжёлых векторных баз данных и вероятностного RAG-поиска каждый модуль получает компактный паспорт `#CTX` (встроенный в код или во внешнем неинвазивном файле `tools/ctx_map.json`), задающий его слой и разрешённые зависимости.
+`CTX-Context-Router` eliminates context bloat, VRAM exhaustion, and architectural drift when working with local or cloud LLMs on multi-language repositories. Instead of relying on heavy vector databases or probabilistic RAG search, every module gets a compact `#CTX` passport (either inline or via a non-invasive `tools/ctx_map.json` sidecar) defining its architectural layer and explicit dependencies.
 
 ---
 
-## От автора (как появилась эта идея)
+## Author's Note (Why This Exists)
 
-> **Честное предупреждение:** я вайб-кодер с очень небольшим классическим опытом в программировании. Когда я начал собирать сложный мульти-языковой игровой проект с помощью локальных нейросетей на одной видеокарте **RTX 3080 (10 ГБ VRAM)**, я постоянно упирался в одну и ту же стену: контекст раздувался, видеопамять заканчивалась, а ИИ-агенты путали слои между C++, Java и Protobuf.
+> **Honest disclaimer:** I am a vibe-coder with very limited traditional programming experience. While building a multi-language game project with local AI agents on a single **RTX 3080 (10 GB VRAM)**, I kept hitting the same wall: context windows overflowing, VRAM running out, and LLMs breaking architecture across C++, Java, and Protobuf files.
 >
-> Идея встраивать в каждый файл компактный паспорт `#CTX` и резать индекс на шарды родилась у меня нативно, из чистой практики. Я проделал большую работу, тестируя и отлаживая этот подход до стабильного состояния. Если вы опытный разработчик и видите, что можно улучшить — буду искренне рад конструктивным советам, Issue и Pull Request'ам!
+> Instead of giving up, I came up with the `#CTX` passport & layer-sharding idea intuitively from scratch and spent countless hours testing, breaking, and refining this workflow until it became rock-solid. If you spot rough edges or ways to make the code cleaner — PRs, issues, and constructive feedback are always welcome!
 
 ---
 
-## Реальные замеры полезности (проект на 37 модулей)
+## Measured Benchmark (Real 37-Module Polyglot Project)
 
-Замеры выполнены командой `python tools/indexer.py --stats` на полиглотном проекте (C++20 / UE5, Java 21, Protobuf, Rust, Python):
+Tested via `python tools/indexer.py --stats` on a production multi-language codebase (C++20 / UE5, Java 21, Protobuf, Rust, Python):
 
-| Метрика | Весь репозиторий / Обычный RAG | Шардированный срез `#CTX` | Результат |
+| Metric | Full Repository / Naive RAG | `#CTX` Sharded Slicing | Improvement |
 | :--- | :---: | :---: | :---: |
-| **Проиндексировано модулей** | 37 | 37 | — |
-| **Средний объём контекста** | ~44 513 токенов (`178 053` симв.) | **~2 456 токенов** (цель + deps + шард) | **Экономия 94.5%** |
-| **Коэффициент сжатия** | 1.0x | **18.1x** | **В 18.1 раза меньше токенов** |
-| **Внешние зависимости** | Векторные БД, `tree-sitter`, `networkx` | **0 пакетов** (чистый Python 3.10+) | **Zero-Dependency** |
-| **Скорость локальной проверки** | Секунды — минуты | **< 5 мс** | **Мгновенный линтер** |
-
+| **Indexed modules** | 37 | 37 | — |
+| **Average prompt payload** | ~44,513 tokens (`178,053` chars) | **~2,456 tokens** (target + deps + shard) | **94.5% reduction** |
+| **Context compression** | 1.0x | **18.1x** | **18.1x smaller context** |
+| **External dependencies** | Vector DB, `tree-sitter`, `networkx` | **0 packages** (Python 3.10+ stdlib) | **Zero-Dependency** |
+| **Local validation speed** | Seconds to minutes | **< 5 ms** | **Instant CI/CD check** |
 ---
 
-## Как устроен стандарт `#CTX`
+## How the `#CTX` Standard Works
 
-Каждый модуль описывается однострочным паспортом (в начале файла или во внешнем реестре `tools/ctx_map.json`):
+Each source file is mapped via a single-line passport (inline at the top of the file or externally in `tools/ctx_map.json`):
 
 ```cpp
 // #CTX:[ID:CM_001][ENV:CLIENT_LOGIC][D:CR_001,PR_001]
 ```
 
-* **`ID`** — уникальный идентификатор модуля (`<ПРЕФИКС_СЛОЯ>_<НОМЕР>`).
-* **`ENV`** — среда выполнения (`CLIENT_CORE`, `CLIENT_UI`, `JAVA_SERVER`, `RUST_WORKER`, `PYTHON_TOOLS`, `SHARED_PROTO`).
-* **`D`** — явный список разрешённых зависимостей через запятую.
+* **`ID`** — Unique module identifier (`<LAYER_PREFIX>_<NUMBER>`).
+* **`ENV`** — Target execution environment (`CLIENT_CORE`, `CLIENT_UI`, `JAVA_SERVER`, `RUST_WORKER`, `PYTHON_TOOLS`, `SHARED_PROTO`).
+* **`D`** — Explicit comma-separated list of allowed module dependencies.
 
-### Детерминированная изоляция слоёв
-Статический валидатор (`tools/indexer.py`) проверяет архитектуру по матрице из `tools/ctx_config.json`:
-* **Блокировка циклических зависимостей** (поиск циклов в графе через DFS).
-* **Контроль границ слоёв** (например, клиентский слой `[UI]` не может напрямую ссылаться на серверный `[JV]`).
-* **Перехват скрытых `#include`** (обнаруживает C++-заголовки, подключённые в коде, но не указанные в `[D:...]`).
-* **Шардирование метаданных (`tools/meta/meta_*.json`)**: роутер подгружает в промпт только JSON-шард нужного слоя вместо карты всего репозитория.
+### Deterministic Layer Isolation
+The static validator (`tools/indexer.py`) enforces strict architectural boundaries defined in `tools/ctx_config.json`:
+* **Zero cyclic dependencies** (verified via DFS graph traversal).
+* **No layer violations** (e.g., `[UI]` cannot directly depend on server layers `[JV]`).
+* **No undeclared `#include`s** (catches C++ headers included in code but omitted from `[D:...]`).
+* **Sharded metadata (`tools/meta/meta_*.json`)**: The router loads only the JSON shard for the active layer instead of the entire project tree.
 
 ---
 
-## Структура репозитория
+## Repository Structure
 
 ```text
-├── agent_router.py          # OpenAI-совместимый HTTP-роутер и менеджер VRAM без зависимостей
+├── agent_router.py          # Zero-dependency OpenAI-compatible HTTP proxy & VRAM manager
 ├── tools/
-│   ├── indexer.py           # Валидатор слоёв, генератор шардов и бенчмарк экономии (--stats)
-│   ├── bootstrap_ctx.py     # Автомигратор (--sidecar / --apply) с AST и парсером 8 языков
-│   ├── agents_config.json   # Динамический конфиг базовой LLM, окна контекста и ролей агентов
-│   ├── ctx_config.json      # Конфигурация матрицы слоёв, расширений и исключений
-│   ├── build_agents.ps1     # Сборка профильных агентов Ollama (Windows PowerShell)
-│   └── build_agents.sh      # Сборка профильных агентов Ollama (Linux / macOS Bash)
+│   ├── indexer.py           # Deterministic architecture validator, shard builder & --stats benchmark
+│   ├── bootstrap_ctx.py     # Auto-migrator (--sidecar / --apply) with AST & 8-language import parser
+│   ├── agents_config.json   # Dynamic base LLM, context size & multi-agent role definitions
+│   ├── ctx_config.json      # Configurable layer matrix, file extensions & ignore rules
+│   ├── build_agents.ps1     # Windows PowerShell generator for Ollama Modelfiles
+│   └── build_agents.sh      # Linux/macOS Bash generator for Ollama Modelfiles
 └── tests/
-    └── test_ctx_system.py   # Изолированный набор юнит-тестов на стандартном unittest
+    └── test_ctx_system.py   # Isolated standard-library unittest suite
 ```
-
 ---
 
-## Быстрый старт
+## Quick Start
 
-### 1. Авторазметка существующего проекта (неинвазивный Sidecar или встроенная)
-Вы можете создать внешний реестр `tools/ctx_map.json` (`--sidecar`), не меняя ни одной строчки исходного кода в проекте, либо встроить паспорта прямо в файлы (`--apply`):
+### 1. Bootstrap an Existing Project (Non-Invasive Sidecar or Inline)
+Generate an external `tools/ctx_map.json` without touching a single line of existing source code (`--sidecar`), or embed headers directly (`--apply`):
 ```bash
-python tools/bootstrap_ctx.py --sidecar   # Неинвазивный режим: создаёт только tools/ctx_map.json
-python tools/bootstrap_ctx.py --apply     # Встроенный режим: дописывает паспорта в начало файлов
+python tools/bootstrap_ctx.py --sidecar   # Non-invasive: writes only tools/ctx_map.json
+python tools/bootstrap_ctx.py --apply     # Inline: writes #CTX headers directly into source files
 ```
 
-### 2. Валидация архитектуры и замер экономии токенов
+### 2. Validate Architecture & Build Shards
 ```bash
 python tools/indexer.py --stats
 ```
 
-### 3. Удалённый аудит репозитория через GitHub API (без скачивания архива)
+### 3. Remote Audit via GitHub API (No Clone Required)
+Validate any public or private GitHub repository in-memory without downloading binaries:
 ```bash
-export GITHUB_TOKEN="ваш_токен"   # В PowerShell: $env:GITHUB_TOKEN = "ваш_токен"
+export GITHUB_TOKEN="your_personal_access_token"
 python tools/indexer.py --github owner/repo --branch main --stats
 ```
 
-### 4. Настройка моделей, сборка агентов Ollama и запуск роутера
-Укажите нужную базовую модель (`Qwen`, `DeepSeek`, `Codestral` и др.) и состав агентов в `tools/agents_config.json`, затем выполните сборку:
+### 4. Configure & Build Ollama Agents, Then Start the Router
+Edit `tools/agents_config.json` to set your preferred `base_model` (Qwen, DeepSeek, Codestral, etc.) and agent roster, then build and run:
 ```bash
 # Windows:
 powershell -ExecutionPolicy Bypass -File tools/build_agents.ps1
@@ -97,30 +96,35 @@ powershell -ExecutionPolicy Bypass -File tools/build_agents.ps1
 # Linux / macOS:
 chmod +x tools/build_agents.sh && ./tools/build_agents.sh
 
-# Запуск OpenAI-совместимого роутера на http://127.0.0.1:11435:
+# Start the OpenAI-compatible router on http://127.0.0.1:11435:
 python agent_router.py
 ```
-Укажите в настройках вашего IDE-клиента (Cline, Continue, Open WebUI) базовый URL `http://127.0.0` и модель `auto-agent-router`.
+Point your IDE client (Cline, Continue, Open WebUI) to `http://127.0.0` with model `auto-agent-router`.
 
 ---
 
-## Команды управления в чате IDE
+## Router Commands (IDE Chat)
 
-* **`@ИмяФайла` или `@CR_001`**: автоматически подгружает целевой файл, парный `.h`/`.cpp` и разрешённые зависимости `[D:...]` в чистом контексте.
-* **`/plan <задача>`**: переключает на оркестратора `project-instructor` для составления короткого ТЗ (3–5 строк) без генерации кода.
-* **`/review @ИмяФайла`**: запускает строгий аудит файла по чек-листу его слоя без изменения файлов на диске (если багов нет — отвечает `CLEAN`).
-* **`/clear`**: принудительно очищает историю диалога перед новой задачей, экономя VRAM и токены.
+* **`@ModuleName` or `@CR_001`**: Attaches the target file, paired `.h`/`.cpp`, and allowed `[D:...]` dependencies in a clean context.
+* **`/plan <task>`**: Routes to `project-instructor` to generate a concise 4-line technical spec without writing code.
+* **`/review @ModuleName`**: Runs a strict read-only audit checklist for the target layer (outputs `CLEAN` if no bugs are found).
+* **`/clear`**: Resets conversational history to prevent KV-cache and VRAM bloat.
 
-## Запуск автотестов
+## Running Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## Поддержать проект
+## Support the Project
 
-Этот инструмент создан и обкатан в бою на одной видеокарте **RTX 3080 (10 ГБ VRAM)** — буквально на потолке возможностей железа. Если `ctx-context-router` сэкономил вам токены, время или нервы, поставьте репозиторию **звёздочку ⭐**! Ваши звёзды помогают проекту развиваться и приближают апгрейд на **RTX 3090 (24 ГБ VRAM)** для тестов более тяжёлых локальных моделей (32B+).
+This project was built and battle-tested on a single **RTX 3080 (10 GB VRAM)** — right at the ceiling of local hardware limits. My goal is to upgrade to an **RTX 3090 (24 GB VRAM)** to dive deeper into local LLM research, benchmark 32B+ coding models, and push vibe-coding workflows even further.
 
-## Лицензия
+If `ctx-context-router` saved you tokens, time, or API costs, please drop a **Star ⭐** on this repository or support the GPU upgrade fund:
 
-Проект распространяется под лицензией MIT — подробности в файле [LICENSE](LICENSE).
+* **USDT (TRC-20):** `TESTTEwYTfodLzzVZ7tT9piaKTqCUZZcZh`
+* **TON / USDT (TON Network):** `UQADbcgOsDPlHFI4otTCojSYJeTddf_uKiMONZVs6VSrNTk2`
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.
