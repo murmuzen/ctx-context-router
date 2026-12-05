@@ -8,6 +8,14 @@
 
 ---
 
+## Author's Note (Why This Exists)
+
+> **Honest disclaimer:** I am a vibe-coder with very limited traditional programming experience. While building a multi-language game project with local AI agents on a single **RTX 3080 (10 GB VRAM)**, I kept hitting the same wall: context windows overflowing, VRAM running out, and LLMs breaking architecture across C++, Java, and Protobuf files.
+>
+> Instead of giving up, I came up with the `#CTX` passport & layer-sharding idea intuitively from scratch and spent countless hours testing, breaking, and refining this workflow until it became rock-solid. If you spot rough edges or ways to make the code cleaner — PRs, issues, and constructive feedback are always welcome!
+
+---
+
 ## Measured Benchmark (Real 37-Module Polyglot Project)
 
 Tested via `python tools/indexer.py --stats` on a production multi-language codebase (C++20 / UE5, Java 21, Protobuf, Rust, Python):
