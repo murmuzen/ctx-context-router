@@ -2,12 +2,13 @@ import contextlib
 import io
 import json
 import re
-import sys
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from tools.indexer import run_indexer
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -15,11 +16,6 @@ TOOLS_DIR = PROJECT_ROOT / "tools"
 META_DIR = TOOLS_DIR / "meta"
 AGENTS_CONFIG_FILE = TOOLS_DIR / "agents_config.json"
 MAX_READ_CHARS_PER_FILE = 10000
-
-if str(TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOLS_DIR))
-
-from indexer import run_indexer  # noqa: E402
 
 LAST_ACTIVE_MODEL: str | None = None
 VRAM_LOCK = threading.Lock()

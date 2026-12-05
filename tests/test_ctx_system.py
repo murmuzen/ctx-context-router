@@ -1,18 +1,11 @@
 # #CTX:[ID:PY_005][ENV:PYTHON_TOOLS][D:PY_001,PY_003]
 import contextlib
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-for candidate_dir in (PROJECT_ROOT, PROJECT_ROOT / "tools"):
-    if candidate_dir.exists() and str(candidate_dir) not in sys.path:
-        sys.path.insert(0, str(candidate_dir))
-
-import bootstrap_ctx  # noqa: E402
-import indexer  # noqa: E402
+from tools import bootstrap_ctx, indexer
 
 
 class TestCtxSystem(unittest.TestCase):

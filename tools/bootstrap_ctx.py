@@ -4,11 +4,9 @@ import ast
 import json
 import os
 import re
-import sys
-import urllib.error
 from pathlib import Path
 
-from indexer import ROOT_DIR, fetch_github_sources, load_runtime_config
+from tools.indexer import ROOT_DIR, fetch_github_sources, load_runtime_config
 
 SIDECAR_FILE = ROOT_DIR / "tools" / "ctx_map.json"
 CTX_PATTERN = re.compile(r"#CTX:\[ID:([A-Z]{2}_\d{3,4})\]\[ENV:([A-Z0-9_]+)\]\[D:([^\]]*)\]")
