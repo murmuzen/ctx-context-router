@@ -34,11 +34,14 @@ class TestCtxSystem(unittest.TestCase):
                 if hasattr(mod, attr):
                     self._saved_attrs.append((mod, attr, getattr(mod, attr)))
                     setattr(mod, attr, self.root / "tools" / "ctx_config.json")
+            for attr in ("SIDECAR_FILE",):
+                if hasattr(mod, attr):
+                    self._saved_attrs.append((mod, attr, getattr(mod, attr)))
+                    setattr(mod, attr, self.root / "tools" / "ctx_map.json")
             for attr in ("SCAN_DIRS", "DEFAULT_SCAN_DIRS"):
                 if hasattr(mod, attr):
                     self._saved_attrs.append((mod, attr, list(getattr(mod, attr))))
                     setattr(mod, attr, ["."])
-
     def tearDown(self) -> None:
         for mod, attr, val in reversed(self._saved_attrs):
             setattr(mod, attr, val)
@@ -64,6 +67,24 @@ class TestCtxSystem(unittest.TestCase):
         out = self._run_indexer_silent()
         self.assertIn("[OK]", out)
         self.assertTrue((self.root / "tools" / "meta" / "meta_PY.json").exists())
+
+    def test_non_invasive_sidecar_mode(self) -> None:
+        raw_code = "export function greet() { return 'hi'; }\n"
+        ts_file = self.root / "src" / "ui" / "Button.ts"
+        ts_file.parent.mkdir(parents=True, exist_ok=True)
+        ts_file.write_text(raw_code, encoding="utf-8")
+
+        sidecar_path = self.root / "tools" / "ctx_map.json"
+        sources = bootstrap_ctx.collect_local_sources(self.root)
+        plan = bootstrap_ctx.build_migration_plan(sources, sidecar_map={})
+        bootstrap_ctx.save_sidecar_map(plan, sidecar_path)
+
+        self.assertEqual(ts_file.read_text(encoding="utf-8"), raw_code)
+        self.assertTrue(sidecar_path.exists())
+
+        out = self._run_indexer_silent()
+        self.assertIn("[OK]", out)
+        self.assertTrue((self.root / "tools" / "meta" / "meta_UI.json").exists())
 
     def test_cycle_detection(self) -> None:
         (self.root / "A.h").write_text("// #CTX:[ID:CR_001][ENV:CLIENT_CORE][D:CR_002]\nclass A {};\n", encoding="utf-8")

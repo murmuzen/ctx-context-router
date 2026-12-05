@@ -1,135 +1,26 @@
 # #CTX:[ID:PY_003][ENV:PYTHON_TOOLS][D:PY_001]
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+import ast
 import json
 import os
 import re
-import subprocess
 import sys
 import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-DEFAULT_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_FILE = DEFAULT_ROOT / "tools" / "ctx_config.json"
+from indexer import ROOT_DIR, fetch_github_sources, load_runtime_config
 
-DEFAULT_SCAN_DIRS = ["."]
-DEFAULT_ALLOWED_EXTS = {".h", ".cpp", ".cs", ".java", ".py", ".proto", ".rs", ".ts", ".js", ".go"}
-DEFAULT_IGNORE_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules", "target", "build", "Binaries", "Intermediate"}
-DEFAULT_IGNORE_FILES = {"agent_router.py"}
-
+SIDECAR_FILE = ROOT_DIR / "tools" / "ctx_map.json"
 CTX_PATTERN = re.compile(r"#CTX:\[ID:([A-Z]{2}_\d{3,4})\]\[ENV:([A-Z0-9_]+)\]\[D:([^\]]*)\]")
 CPP_INC_RE = re.compile(r'^\s*#include\s+"([^"]+)"')
 PROTO_IMP_RE = re.compile(r'^\s*import\s+"([^"]+)"\s*;')
-PY_IMP_RE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z0-9_.]+)")
 JAVA_IMP_RE = re.compile(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.]+)\s*;")
+TS_IMP_RE = re.compile(r"""^\s*(?:import|export)\s+.*?\s+from\s+['"]([^'"]+)['"]""")
+GO_IMP_RE = re.compile(r'^\s*(?:import\s+)?"([^"]+)"')
+RUST_MOD_RE = re.compile(r"^\s*(?:pub\s+)?(?:mod|use\s+crate::)\s*([A-Za-z0-9_]+)")
+CS_USING_RE = re.compile(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;")
 
 
-def load_runtime_config() -> dict:
-    cfg = {
-        "scan_dirs": list(DEFAULT_SCAN_DIRS),
-        "allowed_exts": set(DEFAULT_ALLOWED_EXTS),
-        "ignore_dirs": set(DEFAULT_IGNORE_DIRS),
-        "ignore_files": set(DEFAULT_IGNORE_FILES),
-        "github_token_env": "GITHUB_TOKEN",
-        "dns_overrides": {},
-    }
-    if CONFIG_FILE.exists():
-        try:
-            raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                if "scan_dirs" in raw:
-                    cfg["scan_dirs"] = list(raw["scan_dirs"])
-                if "allowed_exts" in raw:
-                    cfg["allowed_exts"] = set(raw["allowed_exts"])
-                if "ignore_dirs" in raw:
-                    cfg["ignore_dirs"] = set(raw["ignore_dirs"])
-                if "ignore_files" in raw:
-                    cfg["ignore_files"] = set(raw["ignore_files"])
-                if "github_token_env" in raw:
-                    cfg["github_token_env"] = str(raw["github_token_env"])
-                if isinstance(raw.get("dns_overrides"), dict):
-                    cfg["dns_overrides"] = dict(raw["dns_overrides"])
-        except Exception as exc:
-            print(f"[WARNING] Failed to parse {CONFIG_FILE.name}: {exc}")
-    return cfg
-
-
-def parse_github_url(repo_url: str) -> tuple[str, str]:
-    clean = repo_url.strip().rstrip("/")
-    if clean.endswith(".git"):
-        clean = clean[:-4]
-    gh_domain = "github" + ".com/"
-    if gh_domain in clean:
-        clean = clean.split(gh_domain, 1)[1]
-    parts = [p for p in clean.split("/") if p]
-    if len(parts) < 2:
-        raise ValueError(f"Invalid GitHub repository target: {repo_url} (expected owner/repo or full URL)")
-    return parts[0], parts[1]
-
-
-def fetch_text_safe(url: str, headers: dict[str, str], dns_overrides: dict[str, str], proxy: str | None = None, timeout: float = 25.0) -> str:
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        if proxy:
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy, "http": proxy}))
-            with opener.open(req, timeout=timeout) as resp:
-                return resp.read().decode("utf-8", errors="ignore")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
-    except urllib.error.URLError:
-        cmd = ["curl.exe" if os.name == "nt" else "curl", "-fsSL", "--max-time", str(int(timeout))]
-        for host, ip in dns_overrides.items():
-            cmd.extend(["--resolve", f"{host}:443:{ip}"])
-        if proxy:
-            cmd.extend(["-x", proxy])
-        for k, v in headers.items():
-            cmd.extend(["-H", f"{k}: {v}"])
-        cmd.append(url)
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore")
-        if proc.returncode == 0:
-            return proc.stdout
-        err_msg = proc.stderr.strip() or f"curl exited with code {proc.returncode}"
-        raise urllib.error.URLError(err_msg)
-
-
-def fetch_github_sources(repo_url: str, branch: str, cfg: dict, proxy: str | None = None) -> list[dict]:
-    owner, repo = parse_github_url(repo_url)
-    token = os.environ.get(cfg["github_token_env"], "").strip()
-    headers = {"User-Agent": "CTX-Indexer/1.0", "Accept": "application/vnd.github+json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    api_base = "https://api." + "github.com"
-    raw_base = "https://raw." + "githubusercontent.com"
-    tree_api = f"{api_base}/repos/{owner}/{repo}/git/trees/{branch}?recursive=1"
-    raw_tree = fetch_text_safe(tree_api, headers=headers, dns_overrides=cfg["dns_overrides"], proxy=proxy)
-    tree_data = json.loads(raw_tree)
-
-    target_paths: list[str] = []
-    for item in tree_data.get("tree", []):
-        if item.get("type") != "blob":
-            continue
-        rel_path = item.get("path", "")
-        p = Path(rel_path)
-        if p.name in cfg["ignore_files"] or p.suffix not in cfg["allowed_exts"]:
-            continue
-        if any(part in cfg["ignore_dirs"] or part.startswith(".") for part in p.parts[:-1]):
-            continue
-        target_paths.append(rel_path)
-
-    def _download_one(rel_path: str) -> dict:
-        raw_url = f"{raw_base}/{owner}/{repo}/{branch}/{urllib.parse.quote(rel_path)}"
-        raw_headers = {"User-Agent": "CTX-Indexer/1.0"}
-        if token:
-            raw_headers["Authorization"] = f"Bearer {token}"
-        text = fetch_text_safe(raw_url, headers=raw_headers, dns_overrides=cfg["dns_overrides"], proxy=proxy)
-        p = Path(rel_path)
-        return {"rel": rel_path, "name": p.name, "stem": p.stem, "suffix": p.suffix, "lines": text.splitlines(), "local_path": None}
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(_download_one, target_paths))
 def classify_file(rel_path: str, suffix: str) -> tuple[str, str]:
     low = rel_path.lower()
     if suffix == ".proto" or low.startswith("contracts/"):
@@ -140,37 +31,67 @@ def classify_file(rel_path: str, suffix: str) -> tuple[str, str]:
         return "RS", "RUST_WORKER"
     if suffix == ".py" or low.startswith("tools/"):
         return "PY", "PYTHON_TOOLS"
-    if "/ui/" in low or "widget" in low or "hud" in low:
+    if "/ui/" in low or "widget" in low or "hud" in low or suffix in {".ts", ".js"}:
         return "UI", "CLIENT_UI"
-    if "/network/" in low or "net" in low or "socket" in low:
+    if "/network/" in low or "net" in low or "socket" in low or suffix == ".go":
         return "NT", "CLIENT_NET"
-    if "/gameplay/" in low or "character" in low or "actor" in low:
+    if "/gameplay/" in low or "character" in low or "actor" in low or suffix == ".cs":
         return "CM", "CLIENT_LOGIC"
     return "CR", "CORE"
 
 
+def extract_python_ast_refs(lines: list[str]) -> list[str]:
+    refs: list[str] = []
+    try:
+        tree = ast.parse("\n".join(lines))
+    except SyntaxError:
+        return refs
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                refs.append(f"{alias.name.split('.')[-1]}.py".lower())
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            refs.append(f"{node.module.split('.')[-1]}.py".lower())
+            for alias in node.names:
+                refs.append(f"{alias.name}.py".lower())
+    return refs
 def extract_raw_refs(lines: list[str], suffix: str) -> list[str]:
+    if suffix == ".py":
+        return extract_python_ast_refs(lines)
     refs: list[str] = []
     for line in lines:
-        if suffix in {".h", ".cpp"}:
-            m = CPP_INC_RE.match(line)
-            if m and not m.group(1).endswith(".generated.h"):
-                refs.append(Path(m.group(1)).name.lower())
-        elif suffix == ".proto":
-            m = PROTO_IMP_RE.match(line)
-            if m:
-                refs.append(Path(m.group(1)).name.lower())
-        elif suffix == ".py":
-            m = PY_IMP_RE.match(line)
-            if m:
-                mod = m.group(1).split(".")[-1]
-                refs.append(f"{mod}.py".lower())
-        elif suffix == ".java":
-            m = JAVA_IMP_RE.match(line)
-            if m:
-                cls = m.group(1).split(".")[-1]
-                refs.append(f"{cls}.java".lower())
+        if suffix in {".h", ".cpp"} and (m := CPP_INC_RE.match(line)) and not m.group(1).endswith(".generated.h"):
+            refs.append(Path(m.group(1)).name.lower())
+        elif suffix == ".proto" and (m := PROTO_IMP_RE.match(line)):
+            refs.append(Path(m.group(1)).name.lower())
+        elif suffix == ".java" and (m := JAVA_IMP_RE.match(line)):
+            refs.append(f"{m.group(1).split('.')[-1]}.java".lower())
+        elif suffix in {".ts", ".js"} and (m := TS_IMP_RE.match(line)):
+            stem = Path(m.group(1)).stem.lower()
+            refs.extend([f"{stem}.ts", f"{stem}.js"])
+        elif suffix == ".go" and (m := GO_IMP_RE.match(line)):
+            refs.append(f"{Path(m.group(1)).name.lower()}.go")
+        elif suffix == ".rs" and (m := RUST_MOD_RE.match(line)):
+            refs.append(f"{m.group(1).lower()}.rs")
+        elif suffix == ".cs" and (m := CS_USING_RE.match(line)):
+            refs.append(f"{m.group(1).split('.')[-1].lower()}.cs")
     return refs
+
+
+def load_sidecar_map(sidecar_path: Path = SIDECAR_FILE) -> dict[str, dict]:
+    if not sidecar_path.exists():
+        return {}
+    try:
+        data = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_sidecar_map(records: list[dict], sidecar_path: Path = SIDECAR_FILE) -> None:
+    sidecar_data = {r["rel"]: {"id": r["id"], "env": r["env"], "deps": r.get("deps", [])} for r in sorted(records, key=lambda x: x["rel"])}
+    sidecar_path.parent.mkdir(parents=True, exist_ok=True)
+    sidecar_path.write_text(json.dumps(sidecar_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def collect_local_sources(root_dir: Path, cfg: dict | None = None) -> list[dict]:
@@ -182,35 +103,27 @@ def collect_local_sources(root_dir: Path, cfg: dict | None = None) -> list[dict]
             continue
         for root_str, dirs, files in os.walk(base):
             dirs[:] = sorted(d for d in dirs if d not in active_cfg["ignore_dirs"] and not d.startswith("."))
-            root_path = Path(root_str)
             for fname in sorted(files):
-                if fname in active_cfg["ignore_files"]:
-                    continue
-                fpath = root_path / fname
-                if fpath.suffix in active_cfg["allowed_exts"]:
+                fpath = Path(root_str) / fname
+                if fname not in active_cfg["ignore_files"] and fpath.suffix in active_cfg["allowed_exts"]:
                     text = fpath.read_text(encoding="utf-8", errors="ignore")
-                    found.append({
-                        "rel": fpath.relative_to(root_dir).as_posix(),
-                        "name": fpath.name,
-                        "stem": fpath.stem,
-                        "suffix": fpath.suffix,
-                        "lines": text.splitlines(),
-                        "local_path": fpath,
-                    })
+                    found.append({"rel": fpath.relative_to(root_dir).as_posix(), "name": fname, "stem": fpath.stem, "suffix": fpath.suffix, "lines": text.splitlines(), "local_path": fpath})
     return found
-
-
-def build_migration_plan(sources: list[dict]) -> list[dict]:
-    used_nums_by_prefix: dict[str, set[int]] = {}
+def build_migration_plan(sources: list[dict], sidecar_map: dict[str, dict] | None = None) -> list[dict]:
+    existing_sc = sidecar_map if sidecar_map is not None else load_sidecar_map()
+    used_nums: dict[str, set[int]] = {}
     records: list[dict] = []
-
     for src in sources:
         match = CTX_PATTERN.search("\n".join(src["lines"][:3]))
+        sc = existing_sc.get(src["rel"])
         if match:
-            fid, env_name = match.group(1), match.group(2)
-            prefix, num_str = fid.split("_")
-            used_nums_by_prefix.setdefault(prefix, set()).add(int(num_str))
-            records.append({**src, "id": fid, "env": env_name, "has_ctx": True})
+            fid, env_name, deps = match.group(1), match.group(2), [d.strip() for d in match.group(3).split(",") if d.strip()]
+            used_nums.setdefault(fid.split("_")[0], set()).add(int(fid.split("_")[1]))
+            records.append({**src, "id": fid, "env": env_name, "deps": deps, "has_ctx": True})
+        elif sc and "id" in sc:
+            fid, env_name, deps = str(sc["id"]), str(sc.get("env", "CORE")), list(sc.get("deps", []))
+            used_nums.setdefault(fid.split("_")[0], set()).add(int(fid.split("_")[1]))
+            records.append({**src, "id": fid, "env": env_name, "deps": deps, "has_ctx": True})
         else:
             prefix, env_name = classify_file(src["rel"], src["suffix"])
             records.append({**src, "prefix": prefix, "env": env_name, "has_ctx": False})
@@ -218,104 +131,77 @@ def build_migration_plan(sources: list[dict]) -> list[dict]:
     name_to_id: dict[str, str] = {}
     for rec in records:
         if not rec["has_ctx"]:
-            prefix = rec["prefix"]
-            used = used_nums_by_prefix.setdefault(prefix, set())
-            candidate = 1
-            while candidate in used:
-                candidate += 1
-            used.add(candidate)
-            rec["id"] = f"{prefix}_{candidate:03d}"
-
-        fname_low = rec["name"].lower()
-        name_to_id.setdefault(fname_low, rec["id"])
+            used = used_nums.setdefault(rec["prefix"], set())
+            cand = 1
+            while cand in used:
+                cand += 1
+            used.add(cand)
+            rec["id"] = f"{rec['prefix']}_{cand:03d}"
+        name_to_id.setdefault(rec["name"].lower(), rec["id"])
         if rec["suffix"] == ".h":
             name_to_id.setdefault(f"{rec['stem']}.cpp".lower(), rec["id"])
 
     for rec in records:
-        if rec["has_ctx"]:
-            continue
-        deps: list[str] = []
-        for ref_name in extract_raw_refs(rec["lines"], rec["suffix"]):
-            target_id = name_to_id.get(ref_name)
-            if target_id and target_id != rec["id"] and target_id not in deps:
-                deps.append(target_id)
-        rec["deps"] = deps
-
+        if not rec["has_ctx"]:
+            deps: list[str] = []
+            for ref in extract_raw_refs(rec["lines"], rec["suffix"]):
+                tid = name_to_id.get(ref)
+                if tid and tid != rec["id"] and tid not in deps:
+                    deps.append(tid)
+            rec["deps"] = deps
     return records
 
 
 def format_ctx_header(rec: dict) -> str:
-    comment_prefix = "#" if rec["suffix"] in {".py", ".proto"} else "//"
-    deps_str = ",".join(rec.get("deps", []))
-    return f"{comment_prefix} #CTX:[ID:{rec['id']}][ENV:{rec['env']}][D:{deps_str}]"
+    prefix = "#" if rec["suffix"] in {".py", ".proto"} else "//"
+    return f"{prefix} #CTX:[ID:{rec['id']}][ENV:{rec['env']}][D:{','.join(rec.get('deps', []))}]"
 
 
 def inject_header_safely(fpath: Path, header_line: str) -> None:
-    original_text = fpath.read_text(encoding="utf-8", errors="ignore")
-    line_ending = "\r\n" if "\r\n" in original_text else "\n"
-    lines = original_text.splitlines()
-
-    if lines and lines[0].startswith("#!"):
-        new_lines = [lines[0], header_line] + lines[1:]
-    else:
-        new_lines = [header_line] + lines
-
-    new_text = line_ending.join(new_lines) + (line_ending if original_text.endswith(("\n", "\r")) else "")
+    orig = fpath.read_text(encoding="utf-8", errors="ignore")
+    eol = "\r\n" if "\r\n" in orig else "\n"
+    lines = orig.splitlines()
+    new_lines = [lines[0], header_line] + lines[1:] if (lines and lines[0].startswith("#!")) else [header_line] + lines
     with fpath.open("w", encoding="utf-8", newline="") as f:
-        f.write(new_text)
+        f.write(eol.join(new_lines) + (eol if orig.endswith(("\n", "\r")) else ""))
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Bootstrap and audit #CTX headers (locally and via GitHub API).")
-    parser.add_argument("--apply", action="store_true", help="Write #CTX headers to local files.")
-    parser.add_argument("--github", type=str, help="GitHub repository (owner/repo or full URL).")
-    parser.add_argument("--branch", type=str, default="main", help="GitHub branch (default: main).")
-    parser.add_argument("--proxy", type=str, default=None, help="Explicit HTTP proxy (e.g., http://127.0.0.1:10809).")
-    args = parser.parse_args()
-
+    p = argparse.ArgumentParser(description="Bootstrap and audit #CTX metadata (inline or sidecar).")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--sidecar", action="store_true")
+    p.add_argument("--github", type=str)
+    p.add_argument("--branch", type=str, default="main")
+    p.add_argument("--proxy", type=str, default=None)
+    args = p.parse_args()
     cfg = load_runtime_config()
 
     if args.github:
-        print(f"[GitHub] Fetching repository structure for {args.github} ({args.branch})...")
-        try:
-            sources = fetch_github_sources(args.github, args.branch, cfg, proxy=args.proxy)
-        except urllib.error.HTTPError as exc:
-            print(f"[ERROR] GitHub API returned HTTP {exc.code}: {exc.reason}. Check URL, branch, or GITHUB_TOKEN.")
-            sys.exit(1)
-        except urllib.error.URLError as exc:
-            print(f"[ERROR] Failed to connect to GitHub ({exc.reason}). Check network or pass --proxy.")
-            sys.exit(1)
-        except ValueError as exc:
-            print(f"[ERROR] {exc}")
-            sys.exit(1)
-
-        plan = build_migration_plan(sources)
-        to_update = [r for r in plan if not r["has_ctx"]]
-        print(f"[GitHub] Source files scanned: {len(sources)} | Missing #CTX header: {len(to_update)}\n")
-        for rec in to_update:
-            print(f"  {rec['rel']}\n    -> {format_ctx_header(rec)}")
-        print("\n[OK] Remote GitHub audit complete.")
+        sources = fetch_github_sources(args.github, args.branch, cfg, proxy=args.proxy)
+        plan = build_migration_plan(sources, sidecar_map={})
+        if args.sidecar:
+            save_sidecar_map(plan, SIDECAR_FILE)
+            print(f"[OK] Saved sidecar map for {len(plan)} modules.")
+        else:
+            for rec in [r for r in plan if not r["has_ctx"]]:
+                print(f"  {rec['rel']} -> {format_ctx_header(rec)}")
         return
 
-    sources = collect_local_sources(DEFAULT_ROOT, cfg)
+    sources = collect_local_sources(ROOT_DIR, cfg)
     plan = build_migration_plan(sources)
-    to_update = [r for r in plan if not r["has_ctx"]]
-
-    if not to_update:
-        print("[OK] All project files already have valid #CTX headers.")
+    if args.sidecar:
+        save_sidecar_map(plan, SIDECAR_FILE)
+        print(f"[OK] Non-invasive sidecar map saved ({len(plan)} modules, 0 source files modified).")
         return
-
-    print(f"Files missing #CTX header: {len(to_update)}\n")
+    to_update = [r for r in plan if not r["has_ctx"]]
+    if not to_update:
+        print("[OK] All project files already have valid #CTX metadata.")
+        return
     for rec in to_update:
         header = format_ctx_header(rec)
-        print(f"  {rec['rel']}\n    -> {header}")
+        print(f"  {rec['rel']} -> {header}")
         if args.apply and rec["local_path"]:
             inject_header_safely(rec["local_path"], header)
-
-    if args.apply:
-        print(f"\n[OK] Injected #CTX headers into {len(to_update)} files.")
-    else:
-        print("\n[DRY-RUN] No files were modified on disk. Run with --apply to write changes.")
 
 
 if __name__ == "__main__":

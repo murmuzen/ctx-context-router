@@ -4,3 +4,5 @@
 venv/
 tools/meta/
 tools/modelfiles/
+
+tools/ctx_map.json
