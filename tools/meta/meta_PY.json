@@ -2,7 +2,21 @@
   "PY_001": {
     "path": "tools/indexer.py",
     "env": "PYTHON_TOOLS",
-    "hash": "1a672f11092f6d12",
+    "hash": "5c5f04fc56c6c79d",
+    "api": [
+      "def:load_runtime_config",
+      "def:load_sidecar_map",
+      "def:extract_api_info",
+      "def:extract_local_includes",
+      "def:parse_github_url",
+      "def:fetch_text_safe",
+      "def:fetch_github_sources",
+      "def:collect_local_sources",
+      "def:detect_cycles",
+      "def:dfs",
+      "def:print_token_stats",
+      "def:run_indexer"
+    ],
     "deps": [],
     "used_by": [
       "PY_005",
@@ -12,7 +26,19 @@
   "PY_003": {
     "path": "tools/bootstrap_ctx.py",
     "env": "PYTHON_TOOLS",
-    "hash": "db935879b2e7071f",
+    "hash": "9cea78291d06d8c7",
+    "api": [
+      "def:classify_file",
+      "def:extract_python_ast_refs",
+      "def:extract_raw_refs",
+      "def:load_sidecar_map",
+      "def:save_sidecar_map",
+      "def:collect_local_sources",
+      "def:build_migration_plan",
+      "def:format_ctx_header",
+      "def:inject_header_safely",
+      "def:main"
+    ],
     "deps": [
       "PY_001"
     ],
@@ -24,6 +50,15 @@
     "path": "tests/test_ctx_system.py",
     "env": "PYTHON_TOOLS",
     "hash": "760297246cbc0e22",
+    "api": [
+      "class:TestCtxSystem",
+      "def:setUp",
+      "def:tearDown",
+      "def:test_bootstrap_and_index_clean_project",
+      "def:test_cycle_detection",
+      "def:test_layer_violation",
+      "def:test_hidden_cpp_include"
+    ],
     "deps": [
       "PY_001",
       "PY_003"

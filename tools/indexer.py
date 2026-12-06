@@ -87,9 +87,8 @@ def load_runtime_config() -> dict:
         try:
             raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                for key in ("scan_dirs",):
-                    if key in raw:
-                        cfg[key] = list(raw[key])
+                if "scan_dirs" in raw:
+                    cfg["scan_dirs"] = list(raw["scan_dirs"])
                 for key in ("allowed_exts", "ignore_dirs", "ignore_files"):
                     if key in raw:
                         cfg[key] = set(raw[key])
@@ -113,7 +112,7 @@ def load_sidecar_map() -> dict[str, dict]:
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
-def compute_api_hash(lines: list[str], ext: str) -> str:
+def extract_api_info(lines: list[str], ext: str) -> tuple[str, list[str]]:
     sigs: list[str] = []
     in_public_section = ext != ".h"
     for line in lines:
@@ -138,11 +137,12 @@ def compute_api_hash(lines: list[str], ext: str) -> str:
                 continue
             m_method = CPP_METHOD_PATTERN.match(line)
             if m_method and m_method.group(1) not in {"GENERATED_BODY", "GENERATED_UCLASS_BODY", "GENERATED_USTRUCT_BODY"}:
-                sigs.append(f"fn:{stripped}")
+                sigs.append(f"fn:{m_method.group(1)}")
                 continue
         if ext == ".proto" and PROTO_RPC_PATTERN.match(line):
-            sigs.append(f"proto:{stripped}")
-    return hashlib.blake2b("|".join(sigs).encode("utf-8"), digest_size=8).hexdigest()
+            sigs.append(f"proto:{stripped.rstrip(';{ ')}")
+    digest = hashlib.blake2b("|".join(sigs).encode("utf-8"), digest_size=8).hexdigest()
+    return digest, sigs[:12]
 
 
 def extract_local_includes(lines: list[str]) -> list[str]:
@@ -171,7 +171,7 @@ def fetch_text_safe(url: str, headers: dict[str, str], proxy: str | None = None,
 def fetch_github_sources(repo_url: str, branch: str, cfg: dict, proxy: str | None = None) -> list[dict]:
     owner, repo = parse_github_url(repo_url)
     token = os.environ.get(cfg["github_token_env"], "").strip()
-    headers = {"User-Agent": "CTX-Indexer/1.1", "Accept": "application/vnd.github+json"}
+    headers = {"User-Agent": "CTX-Indexer/1.2", "Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
@@ -189,7 +189,7 @@ def fetch_github_sources(repo_url: str, branch: str, cfg: dict, proxy: str | Non
 
     def _download_one(rel_path: str) -> dict:
         raw_url = f"{raw_base}/{owner}/{repo}/{branch}/{urllib.parse.quote(rel_path)}"
-        raw_headers = {"User-Agent": "CTX-Indexer/1.1", **({"Authorization": f"Bearer {token}"} if token else {})}
+        raw_headers = {"User-Agent": "CTX-Indexer/1.2", **({"Authorization": f"Bearer {token}"} if token else {})}
         text = fetch_text_safe(raw_url, raw_headers, proxy)
         p = Path(rel_path)
         return {"rel": rel_path, "name": p.name, "suffix": p.suffix, "lines": text.splitlines(), "chars": len(text)}
@@ -279,7 +279,8 @@ def run_indexer(github_url: str | None = None, branch: str = "main", proxy: str 
             for dep in deps:
                 if dep.split("_")[0] not in allowed:
                     errors.append(f"[{file_id}] LAYER ISOLATION VIOLATION in {rel_path}: {prefix} -> {dep}")
-        registry[file_id] = {"path": rel_path, "env": env_name, "hash": compute_api_hash(lines, suffix), "deps": deps, "used_by": []}
+        api_hash, api_sigs = extract_api_info(lines, suffix)
+        registry[file_id] = {"path": rel_path, "env": env_name, "hash": api_hash, "api": api_sigs, "deps": deps, "used_by": []}
         char_counts[file_id] = src.get("chars", sum(len(l) for l in lines))
         if suffix == ".h":
             filename_to_id[fname] = file_id

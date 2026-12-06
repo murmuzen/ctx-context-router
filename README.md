@@ -29,6 +29,18 @@ Tested via `python tools/indexer.py --stats` on a production multi-language code
 | **Local validation speed** | Seconds to minutes | **< 5 ms** | **Instant CI/CD check** |
 ---
 
+## Real Cost Savings (Based on 44 Modules: ~49,791 tokens vs ~2,580 tokens, 94.8% savings / 19.3x)
+
+| Model | Without #CTX | With #CTX | Savings | Daily Savings (100 queries) | Monthly Savings |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Claude Opus 5.5 ($4.00 / 1M input) | $0.199 | **$0.010** | **$18.88** | **$566.53** | |
+| OpenAI GPT-4o ($2.50 / 1M input) | $0.125 | **$0.006** | **$11.80** | **$354.08** | |
+| Claude Sonnet 5.5 ($2.00 / 1M input) | $0.100 | **$0.005** | **$9.44** | **$283.27** | |
+| DeepSeek-V4 Pro ($1.32 / 1M input) | $0.066 | **$0.003** | **$6.23** | **$186.96** | |
+| Local qwen3-coder:30b (RTX 3080 10 GB VRAM) | $0.00 | **$0.00** | **$0.00** | **$0.00** | |
+
+---
+
 ## How the `#CTX` Standard Works
 
 Each source file is mapped via a single-line passport (inline at the top of the file or externally in `tools/ctx_map.json`):
@@ -106,9 +118,9 @@ Point your IDE client (Cline, Continue, Open WebUI) to `http://127.0.0` with mod
 ## Router Commands (IDE Chat)
 
 * **`@ModuleName` or `@CR_001`**: Attaches the target file, paired `.h`/`.cpp`, and allowed `[D:...]` dependencies in a clean context.
-* **`/plan <task>`**: Routes to `project-instructor` to generate a concise 4-line technical spec without writing code.
-* **`/review @ModuleName`**: Runs a strict read-only audit checklist for the target layer (outputs `CLEAN` if no bugs are found).
-* **`/clear`**: Resets conversational history to prevent KV-cache and VRAM bloat.
+* **` <task>`**: Routes to `project-instructor` to generate a concise 4-line technical spec without writing code.
+* **` @ModuleName`**: Runs a strict read-only audit checklist for the target layer (outputs `CLEAN` if no bugs are found).
+* **``**: Resets conversational history to prevent KV-cache and VRAM bloat.
 
 ## Running Tests
 

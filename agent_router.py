@@ -15,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 TOOLS_DIR = PROJECT_ROOT / "tools"
 META_DIR = TOOLS_DIR / "meta"
 AGENTS_CONFIG_FILE = TOOLS_DIR / "agents_config.json"
-MAX_READ_CHARS_PER_FILE = 10000
+MAX_READ_CHARS_PER_FILE = 25000
 
 LAST_ACTIVE_MODEL: str | None = None
 VRAM_LOCK = threading.Lock()
@@ -162,7 +162,9 @@ def build_project_toc() -> str:
     lines = ["[PROJECT_MODULE_INDEX]"]
     for mod_id, data in sorted(all_modules.items()):
         deps_str = ",".join(data.get("deps", []))
-        lines.append(f"- #CTX:[ID:{mod_id}][ENV:{data['env']}][D:{deps_str}] -> {data['path']}")
+        api_list = data.get("api", [])
+        api_str = f" | API: {', '.join(api_list)}" if api_list else ""
+        lines.append(f"- #CTX:[ID:{mod_id}][ENV:{data['env']}][D:{deps_str}] -> {data['path']}{api_str}")
     lines.append("[/PROJECT_MODULE_INDEX]")
     return "\n".join(lines)
 
