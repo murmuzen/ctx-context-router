@@ -1,4 +1,4 @@
-# CTX-Context-Router
+﻿# CTX-Context-Router
 
 [🇷🇺 Русская версия (README_RU.md)](README_RU.md)
 
@@ -31,8 +31,8 @@ Tested via `python tools/indexer.py --stats` on a production multi-language code
 
 ## Real Cost Savings (Based on 44 Modules: ~49,791 tokens vs ~2,580 tokens, 94.8% savings / 19.3x)
 
-| Model | Without #CTX | With #CTX | Savings | Daily Savings (100 queries) | Monthly Savings |
-| :--- | :---: | :---: | :---: | :---: | :---: |
+| Model | Without #CTX | With #CTX | Daily Savings (100 queries) | Monthly Savings |
+| :--- | :---: | :---: | :---: | :---: |
 | Claude Opus 5.5 ($4.00 / 1M input) | $0.199 | **$0.010** | **$18.88** | **$566.53** | |
 | OpenAI GPT-4o ($2.50 / 1M input) | $0.125 | **$0.006** | **$11.80** | **$354.08** | |
 | Claude Sonnet 5.5 ($2.00 / 1M input) | $0.100 | **$0.005** | **$9.44** | **$283.27** | |
@@ -140,3 +140,4 @@ If `ctx-context-router` saved you tokens, time, or API costs, please drop a **St
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.
+
